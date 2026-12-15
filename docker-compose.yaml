@@ -1,0 +1,32 @@
+name: mini-iac-project
+
+services:
+  dev:
+    image: mini-iac-rust-dev:latest
+    container_name: mini-iac-dev
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+      target: dev
+    volumes:
+      - .:/app
+      - mini-iac-cargo-registry:/usr/local/cargo/registry
+      - mini-iac-target-cache:/app/target
+    working_dir: /app
+    tty: true
+    stdin_open: true
+
+  e2e-debian:
+    image: mini-iac-e2e-debian:latest
+    container_name: mini-iac-e2e-debian
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+      target: test-target
+    command: ["-f", "/workspace/examples/dev-env.yaml", "validate"]
+
+volumes:
+  mini-iac-cargo-registry:
+    name: mini-iac-cargo-registry
+  mini-iac-target-cache:
+    name: mini-iac-target-cache

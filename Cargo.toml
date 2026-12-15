@@ -1,0 +1,18 @@
+[package]
+name = "mini-iac"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "mini-iac"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_yaml = "0.9"
+serde_json = "1.0"
+thiserror = "2.0"
+colored = "2.1"
+sha2 = "0.10"
+hex = "0.4"

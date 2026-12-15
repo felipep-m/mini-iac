@@ -1,0 +1,6 @@
+    target/
+.git/
+.github/
+**/*.bak
+*.swp
+.DS_Store

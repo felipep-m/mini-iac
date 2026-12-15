@@ -1,0 +1,25 @@
+version: "1.0"
+metadata:
+  name: "homelab-base"
+  description: "Base environment for Linux homelab nodes"
+  target_os: "linux"
+
+resources:
+  packages:
+    - git
+    - name: curl
+      state: present
+
+  files:
+    - path: "/tmp/mini-iac-test.conf"
+      source: "./templates/app.conf"
+      mode: "0644"
+
+  symlinks:
+    - path: "/tmp/mini-iac-link.conf"
+      target: "/tmp/mini-iac-test.conf"
+
+  services:
+    - name: "docker"
+      state: "active"
+      enabled: true
