@@ -234,3 +234,176 @@ impl Manifest {
 fn is_valid_octal_mode(mode: &str) -> bool {
     mode.len() == 4 && mode.chars().all(|c| ('0'..='7').contains(&c))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_temp_dir(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("mini_iac_{}_{}", prefix, nanos));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn base_manifest() -> Manifest {
+        Manifest {
+            version: "1.0".to_string(),
+            metadata: Metadata {
+                name: "test-env".to_string(),
+                description: Some("Unit test manifest".to_string()),
+                target_os: Some("debian".to_string()),
+            },
+            resources: Resources::default(),
+        }
+    }
+
+    #[test]
+    fn test_from_file_resolves_relative_source_paths() {
+        let temp_dir = unique_temp_dir("from_file");
+        let templates_dir = temp_dir.join("templates");
+        fs::create_dir_all(&templates_dir).unwrap();
+
+        let source_file = templates_dir.join("app.conf");
+        fs::write(&source_file, "port=8080\n").unwrap();
+
+        let manifest_path = temp_dir.join("manifest.yaml");
+        let yaml = r#"
+version: "1.0"
+metadata:
+  name: "relative-path-test"
+resources:
+  packages:
+    - curl
+    - name: nano
+      state: absent
+  files:
+    - path: /etc/app.conf
+      source: templates/app.conf
+"#;
+        fs::write(&manifest_path, yaml).unwrap();
+
+        let manifest =
+            Manifest::from_file(&manifest_path).expect("Manifest should parse and validate");
+        assert_eq!(manifest.metadata.name, "relative-path-test");
+        assert_eq!(manifest.total_resources(), 3);
+        assert_eq!(manifest.resources.files[0].mode, "0644");
+        assert_eq!(manifest.resources.files[0].source, source_file);
+
+        let _ = fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn test_invalid_version_and_empty_metadata_name() {
+        let mut manifest = base_manifest();
+        manifest.version = "2.0".to_string();
+        manifest.metadata.name = "   ".to_string();
+
+        let err = manifest.validate().unwrap_err().to_string();
+        assert!(err.contains("Unsupported manifest version '2.0'"));
+        assert!(err.contains("'metadata.name' cannot be empty"));
+    }
+
+    #[test]
+    fn test_octal_mode_validation() {
+        let temp_dir = unique_temp_dir("octal");
+        let src = temp_dir.join("sample.conf");
+        fs::write(&src, "data").unwrap();
+
+        for invalid_mode in ["755", "0888", "06444", "rw-r--r--", ""] {
+            let mut manifest = base_manifest();
+            manifest.resources.files.push(FileResource {
+                path: PathBuf::from("/etc/app.conf"),
+                source: src.clone(),
+                mode: invalid_mode.to_string(),
+                state: ResourceState::Present,
+            });
+
+            let err = manifest.validate().unwrap_err().to_string();
+            assert!(
+                err.contains("Invalid POSIX file mode"),
+                "Expected mode '{}' to fail validation",
+                invalid_mode
+            );
+        }
+
+        let _ = fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn test_missing_source_fails_only_when_present() {
+        let missing = PathBuf::from("/tmp/mini_iac_non_existent_template_99999.conf");
+
+        // Deve falhar quando state == Present
+        let mut present_manifest = base_manifest();
+        present_manifest.resources.files.push(FileResource {
+            path: PathBuf::from("/etc/app.conf"),
+            source: missing.clone(),
+            mode: "0644".to_string(),
+            state: ResourceState::Present,
+        });
+        assert!(present_manifest.validate().is_err());
+
+        // Deve passar quando state == Absent (não precisa de arquivo fonte para remover)
+        let mut absent_manifest = base_manifest();
+        absent_manifest.resources.files.push(FileResource {
+            path: PathBuf::from("/etc/app.conf"),
+            source: missing,
+            mode: "0644".to_string(),
+            state: ResourceState::Absent,
+        });
+        assert!(absent_manifest.validate().is_ok());
+    }
+
+    #[test]
+    fn test_duplicate_resources_and_path_conflicts() {
+        let temp_dir = unique_temp_dir("conflicts");
+        let src = temp_dir.join("sample.conf");
+        fs::write(&src, "data").unwrap();
+
+        let mut manifest = base_manifest();
+        manifest
+            .resources
+            .packages
+            .push(PackageResource::Simple("git".to_string()));
+        manifest.resources.packages.push(PackageResource::Detailed {
+            name: "git".to_string(),
+            state: ResourceState::Absent,
+        });
+
+        manifest.resources.files.push(FileResource {
+            path: PathBuf::from("/etc/shared_path"),
+            source: src,
+            mode: "0644".to_string(),
+            state: ResourceState::Present,
+        });
+        manifest.resources.symlinks.push(SymlinkResource {
+            path: PathBuf::from("/etc/shared_path"),
+            target: PathBuf::from("/opt/target"),
+            state: ResourceState::Present,
+        });
+
+        manifest.resources.services.push(ServiceResource {
+            name: "nginx".to_string(),
+            state: ServiceState::Active,
+            enabled: Some(true),
+        });
+        manifest.resources.services.push(ServiceResource {
+            name: "nginx".to_string(),
+            state: ServiceState::Inactive,
+            enabled: Some(false),
+        });
+
+        let err = manifest.validate().unwrap_err().to_string();
+        assert!(err.contains("Duplicate package declaration: 'git'"));
+        assert!(err.contains("Path conflict on symlink '/etc/shared_path'"));
+        assert!(err.contains("Duplicate service declaration: 'nginx'"));
+
+        let _ = fs::remove_dir_all(temp_dir);
+    }
+}
