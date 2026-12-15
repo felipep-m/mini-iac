@@ -1,6 +1,6 @@
 # mini-iac
 
-[![CI](https://img.shields.io/github/actions/workflow/status/seu-usuario/mini-iac/ci.yml?branch=main&label=CI)](https://github.com/seu-usuario/mini-iac/actions)
+[![CI](https://img.shields.io/github/actions/workflow/status/felipep-m/mini-iac/ci.yml?branch=main&label=CI)](https://github.com/felipep-m/mini-iac/actions)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
