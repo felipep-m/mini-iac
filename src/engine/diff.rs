@@ -304,3 +304,217 @@ impl DiffEngine {
         );
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inspector::{
+        ObservedFile, ObservedPackage, ObservedService, ObservedState, ObservedSymlink,
+    };
+    use crate::manifest::{
+        FileResource, Metadata, PackageResource, Resources, ServiceResource, SymlinkResource,
+    };
+    use std::path::PathBuf;
+
+    fn empty_manifest(name: &str) -> Manifest {
+        Manifest {
+            version: "1.0".to_string(),
+            metadata: Metadata {
+                name: name.to_string(),
+                description: None,
+                target_os: None,
+            },
+            resources: Resources::default(),
+        }
+    }
+
+    fn empty_observed() -> ObservedState {
+        ObservedState {
+            packages: vec![],
+            files: vec![],
+            symlinks: vec![],
+            services: vec![],
+        }
+    }
+
+    #[test]
+    fn test_diff_packages_create_delete_and_noop() {
+        let mut manifest = empty_manifest("pkg-test");
+        manifest.resources.packages = vec![
+            PackageResource::Simple("curl".to_string()),
+            PackageResource::Detailed {
+                name: "telnet".to_string(),
+                state: ResourceState::Absent,
+            },
+            PackageResource::Simple("git".to_string()),
+        ];
+
+        let mut observed = empty_observed();
+        observed.packages = vec![
+            ObservedPackage {
+                name: "curl".to_string(),
+                installed: false,
+                provider: "dpkg".to_string(),
+            },
+            ObservedPackage {
+                name: "telnet".to_string(),
+                installed: true,
+                provider: "dpkg".to_string(),
+            },
+            ObservedPackage {
+                name: "git".to_string(),
+                installed: true,
+                provider: "dpkg".to_string(),
+            },
+        ];
+
+        let plan = DiffEngine::compute(&manifest, &observed);
+        assert!(plan.has_drift());
+        assert_eq!(plan.summary.to_create, 1);
+        assert_eq!(plan.summary.to_delete, 1);
+        assert_eq!(plan.summary.unchanged, 1);
+        assert_eq!(plan.changes[0].action, ActionKind::Create);
+        assert_eq!(plan.changes[1].action, ActionKind::Delete);
+        assert_eq!(plan.changes[2].action, ActionKind::NoOp);
+    }
+
+    #[test]
+    fn test_diff_files_content_mode_type_and_deletion() {
+        let mut manifest = empty_manifest("file-test");
+        manifest.resources.files = vec![
+            // 1. Não existe -> Create
+            FileResource {
+                path: PathBuf::from("/etc/new.conf"),
+                source: PathBuf::from("src/new.conf"),
+                mode: "0644".to_string(),
+                state: ResourceState::Present,
+            },
+            // 2. Hash igual, mas permissão diferente -> Update
+            FileResource {
+                path: PathBuf::from("/etc/perms.conf"),
+                source: PathBuf::from("src/perms.conf"),
+                mode: "0600".to_string(),
+                state: ResourceState::Present,
+            },
+            // 3. Permissão igual, mas hash diferente -> Update
+            FileResource {
+                path: PathBuf::from("/etc/content.conf"),
+                source: PathBuf::from("src/content.conf"),
+                mode: "0644".to_string(),
+                state: ResourceState::Present,
+            },
+            // 4. Existe mas state: absent -> Delete
+            FileResource {
+                path: PathBuf::from("/etc/obsolete.conf"),
+                source: PathBuf::from("src/obsolete.conf"),
+                mode: "0644".to_string(),
+                state: ResourceState::Absent,
+            },
+        ];
+
+        let mut observed = empty_observed();
+        observed.files = vec![
+            ObservedFile {
+                path: PathBuf::from("/etc/new.conf"),
+                exists: false,
+                is_regular_file: false,
+                sha256: None,
+                mode: None,
+                source_sha256: Some("abc".to_string()),
+            },
+            ObservedFile {
+                path: PathBuf::from("/etc/perms.conf"),
+                exists: true,
+                is_regular_file: true,
+                sha256: Some("same_hash".to_string()),
+                mode: Some("0644".to_string()),
+                source_sha256: Some("same_hash".to_string()),
+            },
+            ObservedFile {
+                path: PathBuf::from("/etc/content.conf"),
+                exists: true,
+                is_regular_file: true,
+                sha256: Some("old_hash".to_string()),
+                mode: Some("0644".to_string()),
+                source_sha256: Some("new_hash".to_string()),
+            },
+            ObservedFile {
+                path: PathBuf::from("/etc/obsolete.conf"),
+                exists: true,
+                is_regular_file: true,
+                sha256: Some("any".to_string()),
+                mode: Some("0644".to_string()),
+                source_sha256: None,
+            },
+        ];
+
+        let plan = DiffEngine::compute(&manifest, &observed);
+        assert_eq!(plan.summary.to_create, 1);
+        assert_eq!(plan.summary.to_update, 2);
+        assert_eq!(plan.summary.to_delete, 1);
+        assert_eq!(plan.summary.unchanged, 0);
+    }
+
+    #[test]
+    fn test_diff_symlinks_and_services() {
+        let mut manifest = empty_manifest("link-svc-test");
+        manifest.resources.symlinks = vec![
+            SymlinkResource {
+                path: PathBuf::from("/usr/local/bin/tool"),
+                target: PathBuf::from("/opt/tool/v2"),
+                state: ResourceState::Present,
+            },
+            SymlinkResource {
+                path: PathBuf::from("/usr/local/bin/converged"),
+                target: PathBuf::from("/opt/tool/v1"),
+                state: ResourceState::Present,
+            },
+        ];
+        manifest.resources.services = vec![
+            ServiceResource {
+                name: "nginx".to_string(),
+                state: ServiceState::Active,
+                enabled: Some(true),
+            },
+            ServiceResource {
+                name: "ssh".to_string(),
+                state: ServiceState::Active,
+                enabled: Some(true),
+            },
+        ];
+
+        let mut observed = empty_observed();
+        observed.symlinks = vec![
+            ObservedSymlink {
+                path: PathBuf::from("/usr/local/bin/tool"),
+                exists: true,
+                is_symlink: true,
+                current_target: Some(PathBuf::from("/opt/tool/v1")),
+            },
+            ObservedSymlink {
+                path: PathBuf::from("/usr/local/bin/converged"),
+                exists: true,
+                is_symlink: true,
+                current_target: Some(PathBuf::from("/opt/tool/v1")),
+            },
+        ];
+        observed.services = vec![
+            ObservedService {
+                name: "nginx".to_string(),
+                active: false,
+                enabled: false,
+                systemd_available: true,
+            },
+            ObservedService {
+                name: "ssh".to_string(),
+                active: true,
+                enabled: true,
+                systemd_available: true,
+            },
+        ];
+
+        let plan = DiffEngine::compute(&manifest, &observed);
+        assert!(plan.has_drift());
+        assert_eq!(plan.summary.to_update, 2); // symlink /usr/local/bin/tool + service nginx
+        assert_eq!(plan.summary.unchanged, 2); // symlink converged + service ssh
+    }
+}

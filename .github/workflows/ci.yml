@@ -20,3 +20,16 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Run tests
         run: cargo test --verbose
+
+  e2e:
+    name: End-to-End Container Test
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run E2E container suite
+        run: |
+          chmod +x tests/e2e_container.sh
+          ./tests/e2e_container.sh      
