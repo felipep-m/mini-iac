@@ -1,0 +1,22 @@
+version: "1.0"
+metadata:
+  name: container-e2e-test
+  description: Container-compatible resources for E2E verification
+
+resources:
+  packages:
+    - name: git
+      state: present
+    - name: curl
+      state: present
+
+  files:
+    - path: /tmp/mini-iac-test.conf
+      source: ./templates/app.conf # Ajuste para o mesmo 'source' usado no seu dev-env.yaml
+      mode: "0644"
+      state: present
+
+  symlinks:
+    - path: /tmp/mini-iac-link.conf
+      target: /tmp/mini-iac-test.conf
+      state: present

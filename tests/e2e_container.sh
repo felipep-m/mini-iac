@@ -4,17 +4,7 @@ set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
 IMAGE_NAME="mini-iac:e2e-test"
-
-# Detecta automaticamente o primeiro arquivo .yaml ou .yml dentro de examples/
-LOCAL_MANIFEST=$(find examples -maxdepth 1 -type f \( -name "*.yaml" -o -name "*.yml" \) | head -n 1)
-
-if [ -z "$LOCAL_MANIFEST" ]; then
-  echo "ERRO: Nenhum arquivo .yaml ou .yml encontrado na pasta examples/"
-  exit 1
-fi
-
-MANIFEST_PATH="/workspace/$LOCAL_MANIFEST"
-echo ">>> Usando manifesto detectado: $MANIFEST_PATH"
+MANIFEST_PATH="/workspace/examples/container-e2e.yaml"
 
 echo "=== [1/4] Construindo imagem multi-stage (test-target) ==="
 docker build -f Dockerfile.dev --target test-target -t "$IMAGE_NAME" .
@@ -33,6 +23,8 @@ fi
 echo "=== [3/4] Executando ciclo completo (plan -> apply -y -> audit --strict) ==="
 docker run --rm --entrypoint bash "$IMAGE_NAME" -c "
   set -e
+  apt-get update -qq
+
   echo '--> Gerando plano (JSON)...'
   mini-iac -f $MANIFEST_PATH --json plan > /tmp/plan.json
   grep -q '\"changes\"' /tmp/plan.json
